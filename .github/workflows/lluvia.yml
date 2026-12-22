@@ -1,19 +1,34 @@
+# GitHub retrasa mucho las tareas programadas (casi una hora), así que cada
+# actualización deja lista la siguiente. La espera la hace el entorno "espera"
+# (Settings → Environments → espera → Wait timer: 8 minutos) sin ocupar ningún equipo.
+# El horario solo vuelve a arrancar la cadena si se corta.
+# Para detenerla: Actions → Lluvia por satélite → Disable workflow, y cancelar la que esté en espera.
 name: Lluvia por satélite
 on:
   schedule:
-    - cron: '4,14,24,34,44,54 * * * *'   # NOAA publica un archivo cada 10 min
+    - cron: '4,14,24,34,44,54 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
+# Una en marcha y una en cola como máximo: nunca hay dos cadenas a la vez.
 concurrency:
   group: lluvia
   cancel-in-progress: false
 jobs:
+  esperar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: espera
+    steps:
+      - run: date -u
   publicar:
+    needs: esperar
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
@@ -31,3 +46,22 @@ jobs:
           retention-days: 1
       - id: pages
         uses: actions/deploy-pages@v4
+  siguiente:
+    needs: publicar
+    if: ${{ !cancelled() }}   # aunque una falle, la cadena sigue
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Dejar lista la siguiente
+        run: |
+          # Sin la espera configurada se repetiría sin parar: en ese caso no sigue.
+          min=$(gh api "repos/$REPO/environments/espera" --jq '[.protection_rules[]? | .wait_timer // 0] | max // 0')
+          if [ "${min:-0}" -lt 5 ]; then
+            echo "::error::Falta el Wait timer (8 min) en el entorno espera"; exit 1
+          fi
+          gh workflow run lluvia.yml --repo "$REPO" --ref main
